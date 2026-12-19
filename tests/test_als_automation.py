@@ -8,6 +8,7 @@ lane, so the tests do not trust the writer's own idea of a lane.
 import asyncio
 import difflib
 import gzip
+import math
 import random
 from xml.etree import ElementTree as ET
 
@@ -120,6 +121,10 @@ SET = (
         lane(
             302,
             [(START, 0.5, ""), (64, 0.5, ""), (128, 1, ""), (256, 1, CURVED), (320, 0.2, "")],
+        )
+        + lane(
+            303,
+            [(START, 0.5, ""), (64, 0.5, ""), (128, 1, ""), (256, 1, CURVED), (320, 0.2, "")],
         ),
     )
     + track(
@@ -210,17 +215,71 @@ def test_hold_keeps_the_last_value_to_the_end(als):
     assert sample(got, 4) == 0 and sample(got, 12) == 0 and sample(got, 1000) == 1
 
 
+def db(value):
+    return 20 * math.log10(float(value))
+
+
+@pytest.mark.parametrize(
+    ("key", "top", "readings"),
+    [
+        # Pairs read from Live 12.4.17: a known level and the control position it showed.
+        (
+            "volume",
+            0.85,
+            [(-3, 0.775), (-50.094, 0.090816), (-29.942, 0.239001), (-20.986, 0.343881)],
+        ),
+        (
+            "send:0",
+            1.0,
+            [(-5.25, 0.86875), (-51.601, 0.118883), (-33.014, 0.268104), (-24.754, 0.383396)],
+        ),
+    ],
+)
+def test_joins_to_an_existing_fade_match_the_level_live_plays(tmp_path, key, top, readings):
+    target = 802 if key == "volume" else 805
+    # A fade over the whole control, so beat / 100 is the position Live shows.
+    fade = lane(
+        target, [(START, 0.0003162277571, ""), (0, 0.0003162277571, ""), (top * 100, 1, "")]
+    )
+    source = tmp_path / "fade.als"
+    xml = SET.replace("\t<Tracks>", "\t<Tracks>" + track("AudioTrack", "T", 800, fade), 1)
+    source.write_bytes(gzip.compress(xml.encode()))
+    for n, (level, position) in enumerate(readings):
+        beat = position * 100
+        points = [{"time": beat, "value": 0.5}, {"time": top * 100, "value": 0.5}]
+        write(source, {"track_index": 0, "parameter": key, "points": points}, out=f"{n}.als")
+        joined = events(tmp_path / f"{n}.als", target)[2]
+        assert joined[0] == pytest.approx(beat)
+        assert db(joined[1]) == pytest.approx(level, abs=0.1)
+
+
+def test_ramps_on_knobs_with_an_unknown_scale_are_only_edited_at_their_points(tmp_path):
+    ramp = lane(211, [(START, 0.5, ""), (16, 0.5, ""), (32, 1, "")])
+    source = tmp_path / "ramp.als"
+    xml = SET.replace("<Envelopes />", f"<Envelopes>{ramp}</Envelopes>", 1)
+    source.write_bytes(gzip.compress(xml.encode()))
+    edit = {"track_index": 0, "parameter": "device:1/chain:0/device:0/Threshold"}
+
+    def span(a, b):
+        return edit | {"points": [{"time": a, "value": 0.7}, {"time": b, "value": 0.7}]}
+
+    with pytest.raises(ValueError, match="partway along a ramp"):
+        write(source, span(20, 32), out="a.als")
+    write(source, span(8, 16), out="b.als")  # flat, so there is nothing to work out
+    write(source, span(16, 32), out="c.als")
+
+
 def test_edit_inside_a_slope_leaves_the_rest_of_the_slope_alone(als):
     write(
         als,
         {
             "track_index": 1,
-            "parameter": "volume",
+            "parameter": "pan",
             "points": [{"time": 80, "value": 0.1}, {"time": 96, "value": 0.1}],
         },
     )
-    before = events(als, 302)
-    after = events(als.with_name("Song auto.als"), 302)
+    before = events(als, 303)
+    after = events(als.with_name("Song auto.als"), 303)
     for t in (1, 63, 70, 79.9, 96.1, 110, 127, 200):
         assert sample(after, t) == pytest.approx(sample(before, t), abs=1e-6)
     assert sample(after, 88) == pytest.approx(0.1)
@@ -251,15 +310,15 @@ def test_random_edits_only_change_the_time_they_cover(als, tmp_path):
         # Live never stores more than two events at one time.
         old = [e for i, e in enumerate(old) if i < 2 or old[i - 2][0] != e[0]]
         xml = SET.replace(
-            "\t<Tracks>", "\t<Tracks>" + track("AudioTrack", "T", 800, lane(802, old)), 1
+            "\t<Tracks>", "\t<Tracks>" + track("AudioTrack", "T", 800, lane(803, old)), 1
         )
         source = tmp_path / f"r{n}.als"
         source.write_bytes(gzip.compress(xml.encode()))
         times = sorted(rng.sample(range(0, 200, 5), rng.randint(2, 6)))
-        new = [(t, 0.01 + rng.random()) for t in times]
+        new = [(t, rng.uniform(-1, 1)) for t in times]
         points = [{"time": t, "value": v} for t, v in new]
-        write(source, {"track_index": 0, "parameter": "volume", "points": points}, out=f"o{n}.als")
-        before, after = events(source, 802), events(tmp_path / f"o{n}.als", 802)
+        write(source, {"track_index": 0, "parameter": "pan", "points": points}, out=f"o{n}.als")
+        before, after = events(source, 803), events(tmp_path / f"o{n}.als", 803)
         assert [t for t, _ in after] == sorted(t for t, _ in after)
         assert all([t for t, _ in after].count(x) <= 2 for x, _ in after)
         for t in (x + 0.5 for x in range(0, 210)):

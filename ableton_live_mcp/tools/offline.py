@@ -278,7 +278,7 @@ class AutomationLane(TypedDict):
             min_length=1,
             max_length=4096,
             description="Ordered {time, value} points, time in beats from the song start. "
-            "Continuous values ramp in straight lines; two points at one time jump.",
+            "Continuous values ramp in straight lines on screen; two points at one time jump.",
         ),
     ]
     unit: NotRequired[
@@ -328,8 +328,10 @@ def write_als_automation(
     and ranges with inspect_als(view='automation', track_index=...).
 
     Every lane is checked before anything is written; one bad lane means no file.
+    Ramps are straight on screen, as if drawn in Live: halfway from 0 to -12 dB is -6 dB.
     Refused: frozen tracks, parameters mapped to a rack macro, tempo, and edits that
-    start or end inside a curved segment. Plugin parameters must be exposed in Live
+    start or end inside a curved segment or, for most knobs on Live's own devices,
+    partway along an existing ramp. Plugin parameters must be exposed in Live
     with Configure first. output_path may be a bare file name, which lands beside
     the source so samples still resolve. Checked on sets from Live 11.0 to 12.4.
     """

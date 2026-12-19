@@ -15,8 +15,11 @@ Layout rules below were checked against sets saved by Live 11.0 to 12.4:
 - Each lane opens with an event at ``DEFAULT_TIME`` holding its value from the start.
 - Two events at one time make a jump.
 - Faders and sends store linear gain (1.0 = 0 dB), and pan runs from -1 to 1.
+- Ramps are straight in the control's on-screen position, not in the stored value, so
+  a fade halfway from 0 to -12 dB is at -6 dB (checked by readback in Live 12.4.17).
 """
 
+import bisect
 import gzip
 import math
 import os
@@ -36,6 +39,38 @@ _CURVE = ("CurveControl1X", "CurveControl1Y", "CurveControl2X", "CurveControl2Y"
 _MACRO_CHANNEL = 16
 # Transport and clip storage. Their targets are not user-facing track parameters.
 _SKIP = {"MainSequencer", "FreezeSequencer", "ClipSlotList", "AutomationLanes"}
+# (dB, position) read back from Live 12.4.17 below the point where the fader becomes a
+# straight 40 dB per unit. Other readings from the same set fall within 0.1 dB of these.
+# fmt: off
+_FADER_CURVE = [
+    (-70, 0.00000), (-69.5, 0.00115), (-68.754, 0.00300), (-67.261, 0.00722),
+    (-66.514, 0.00962), (-65.022, 0.01412), (-64.275, 0.01665), (-62.783, 0.02215),
+    (-62.036, 0.02510), (-60.543, 0.03184), (-59.797, 0.03571), (-58.304, 0.04375),
+    (-57.558, 0.04788), (-56.065, 0.05606), (-55.319, 0.06042), (-53.826, 0.06884),
+    (-53.08, 0.07304), (-51.587, 0.08183), (-50.841, 0.08620), (-49.348, 0.09520),
+    (-48.601, 0.09999), (-47.109, 0.10926), (-46.362, 0.11387), (-44.87, 0.12355),
+    (-44.123, 0.12856), (-42.63, 0.13862), (-41.884, 0.14367), (-40.391, 0.15415),
+    (-39.645, 0.15965), (-38.152, 0.17062), (-37.406, 0.17614), (-35.913, 0.18774),
+    (-35.167, 0.19365), (-33.674, 0.20588), (-32.928, 0.21223), (-31.435, 0.22524),
+    (-30.688, 0.23204), (-29.196, 0.24605), (-28.449, 0.25338), (-26.957, 0.26872),
+    (-26.21, 0.27673), (-24.717, 0.29373), (-23.971, 0.30277), (-22.478, 0.32218),
+    (-21.732, 0.33269), (-20.239, 0.35593), (-19.493, 0.36903), (-18, 0.40000),
+]
+_SEND_CURVE = [
+    (-70, 0.00000), (-69.5, 0.00828), (-68.812, 0.01558), (-67.435, 0.02626),
+    (-66.746, 0.03084), (-65.37, 0.03808), (-64.681, 0.04179), (-63.304, 0.04938),
+    (-62.616, 0.05302), (-61.239, 0.06083), (-60.551, 0.06457), (-59.174, 0.07252),
+    (-58.486, 0.07649), (-57.109, 0.08459), (-56.42, 0.08883), (-55.043, 0.09711),
+    (-54.355, 0.10141), (-52.978, 0.11013), (-52.29, 0.11433), (-50.913, 0.12327),
+    (-50.225, 0.12785), (-48.848, 0.13707), (-48.159, 0.14182), (-46.783, 0.15145),
+    (-46.094, 0.15629), (-44.717, 0.16631), (-44.029, 0.17150), (-42.652, 0.18197),
+    (-41.964, 0.18733), (-40.587, 0.19840), (-39.899, 0.20401), (-38.522, 0.21568),
+    (-37.833, 0.22175), (-36.457, 0.23414), (-35.768, 0.24065), (-34.391, 0.25395),
+    (-33.703, 0.26096), (-32.326, 0.27546), (-31.638, 0.28309), (-30.261, 0.29924),
+    (-29.572, 0.30777), (-28.196, 0.32607), (-27.507, 0.33598), (-26.13, 0.35777),
+    (-25.442, 0.36996), (-24.065, 0.39849), (-23.377, 0.41552), (-22, 0.45000),
+]
+# fmt: on
 _EVENT_TAG = {"float": "FloatEvent", "bool": "BoolEvent", "enum": "EnumEvent"}
 
 
@@ -143,6 +178,59 @@ def _track_name(track):
     return _val(track.find("Name/EffectiveName")) or _val(track.find("Name/UserName")) or ""
 
 
+# ── control scales ──
+
+
+def _interpolate(x, pairs):
+    """Straight-line lookup in pairs sorted by their first item."""
+    i = min(max(bisect.bisect_right(pairs, (x, math.inf)), 1), len(pairs) - 1)
+    (x0, y0), (x1, y1) = pairs[i - 1], pairs[i]
+    return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+
+
+def _gain_to_position(gain, curve, unity):
+    db = 20 * math.log10(gain) if gain > 0 else MIN_DB
+    if db >= curve[-1][0]:
+        return unity + db / 40
+    return _interpolate(max(db, MIN_DB), curve)
+
+
+def _position_to_gain(position, curve, unity):
+    if position >= curve[-1][1]:
+        db = (position - unity) * 40
+    else:
+        db = _interpolate(position, [(y, x) for x, y in curve])
+    return 10 ** (db / 20)
+
+
+# name -> (stored value to on-screen position, and back)
+_SCALES = {
+    "linear": (float, float),
+    "fader": (
+        lambda v: _gain_to_position(v, _FADER_CURVE, 0.85),
+        lambda x: _position_to_gain(x, _FADER_CURVE, 0.85),
+    ),
+    "send": (
+        lambda v: _gain_to_position(v, _SEND_CURVE, 1.0),
+        lambda x: _position_to_gain(x, _SEND_CURVE, 1.0),
+    ),
+}
+
+
+def _scale(key, elem_tag, limits):
+    """Name of the scale ramps follow, or None where it has not been established."""
+    if key == "volume":
+        return "fader"
+    if key.startswith("send:"):
+        return "send"
+    if key.startswith("pan") or limits is not None:
+        return "linear"
+    # Live hands plugins and macros over in the same units it stores.
+    if elem_tag == "ParameterValue" or elem_tag.startswith("MacroControls."):
+        return "linear"
+    return None
+
+
 # ── parameters ──
 
 
@@ -188,6 +276,7 @@ def _describe(elem, key, label, limits=None):
         "max": high,
         "target": target.get("Id"),
         "blocked": blocked,
+        "scale": _scale(key, elem.tag, limits),
     }
 
 
@@ -408,7 +497,7 @@ def _points(lane, p, where):
     return out
 
 
-def _value_at(old, time, side):
+def _value_at(old, time, side, scale):
     """Value of a continuous lane just before or after a time."""
     here = [e for e in old if e[0] == time]
     if here:
@@ -425,10 +514,18 @@ def _value_at(old, time, side):
             f"beat {time:g} falls inside a curved segment; start and end the edit on "
             f"existing points (this curve runs from beat {t0:g} to {t1:g})"
         )
-    return v0 + (v1 - v0) * (time - t0) / (t1 - t0)
+    if scale is None:
+        raise ValueError(
+            f"beat {time:g} falls partway along a ramp, and how Live shapes ramps for this "
+            f"parameter is not known; start and end the edit on existing points (this ramp "
+            f"runs from beat {t0:g} to {t1:g})"
+        )
+    to_position, to_value = _SCALES[scale]
+    x0, x1 = to_position(v0), to_position(v1)
+    return to_value(x0 + (x1 - x0) * (time - t0) / (t1 - t0))
 
 
-def _merge(old, new, stepped, after):
+def _merge(old, new, stepped, after, scale):
     """Combine a lane with new points, leaving time outside them sounding the same.
 
     Returns [(time, value, source node or None)]. A source node is copied verbatim.
@@ -439,11 +536,11 @@ def _merge(old, new, stepped, after):
     body = [(t, v, None) for t, v in new]
     if stepped:
         return head + body + tail
-    before = _value_at(old, first, "before")
+    before = _value_at(old, first, "before", scale)
     if not _close(before, body[0][1]):
         body.insert(0, (first, before, None))
     if after == "restore":
-        resume = _value_at(old, last, "after")
+        resume = _value_at(old, last, "after", scale)
         at_last = [e for e in old if e[0] == last]
         if at_last and at_last[-1][2]:  # keep the curve that starts here
             body.append((last, resume, at_last[-1][3]))
@@ -569,7 +666,7 @@ def _plan(data, root, lanes):
             raise ValueError(f"{where}: its existing points are out of order")
         base = old or [(DEFAULT_TIME, p["value"], False, None)]
         try:
-            merged = _merge(base, new, stepped, after)
+            merged = _merge(base, new, stepped, after, p["scale"])
         except ValueError as e:
             raise ValueError(f"{where}: {e}") from None
 

@@ -201,7 +201,8 @@ Unset loads everything.
   overwritten. Points change only the time they cover unless `after="hold"`. Use
   `inspect_als(view="automation", track_index=...)` for parameter keys, ranges and
   existing lanes. Frozen tracks, macro-mapped parameters, tempo, and edits that start
-  or end inside a curved segment are refused.
+  or end inside a curved segment are refused. So are edits that start or end partway
+  along an existing ramp on most of Live's own device knobs, whose scale is not known.
 - `write_clip_notation(replace=true)` and `edit_notes(replace=true)` replace the
   clip's notes. Default `edit_notes` adds or removes a subset without touching the
   rest. Shifted clips with automation require a distinct `dest_clip_index` for motif
