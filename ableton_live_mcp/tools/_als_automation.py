@@ -146,8 +146,17 @@ def _track_name(track):
 # ── parameters ──
 
 
-def _describe(elem, key, label):
-    """Describe one automatable parameter, or return None if elem is not one."""
+def _slack(low, high):
+    """Stored limits are 32-bit, so a value meant to be the limit can miss by a hair."""
+    return 1e-5 * max(abs(low), abs(high), high - low)
+
+
+def _describe(elem, key, label, limits=None):
+    """Describe one automatable parameter, or return None if elem is not one.
+
+    limits is the element holding MinValue/MaxValue for Max for Live parameters, whose
+    MidiControllerRange is a 0-1 placeholder rather than the parameter's range.
+    """
     target, manual = elem.find("AutomationTarget"), elem.find("Manual")
     if target is None or manual is None:
         return None
@@ -159,13 +168,17 @@ def _describe(elem, key, label):
     value = float(raw == "true") if kind == "bool" else _fnum(manual)
     low, high = (0.0, 1.0) if kind == "bool" else (None, None)
     span = elem.find("MidiControllerRange")
-    if kind != "bool" and span is not None:
+    if limits is not None:
+        low, high = _fnum(limits.find("MinValue")), _fnum(limits.find("MaxValue"))
+    elif kind != "bool" and span is not None:
         low, high = _fnum(span.find("Min")), _fnum(span.find("Max"))
     blocked = None
     if _fnum(elem.find("KeyMidi/Channel")) == _MACRO_CHANNEL:
         blocked = "it is mapped to a rack macro; automate the macro instead"
     elif value is None or low is None or high is None or low >= high:
         blocked = "the set does not store its range"
+    elif not low - _slack(low, high) <= value <= high + _slack(low, high):
+        blocked = "its current value is outside the range the set stores"
     return {
         "key": key,
         "label": label,
@@ -189,7 +202,7 @@ def _device_parameters(device, prefix, label):
     def walk(elem, key, names):
         counts = {}
         for child in elem:
-            tag = child.tag
+            tag, limits = child.tag, None
             if tag in _SKIP:
                 continue
             if tag in ("Branches", "ReturnBranches") and device.tag in _RACK_TAGS:
@@ -211,6 +224,9 @@ def _device_parameters(device, prefix, label):
                     continue
                 name = _val(child.find("ParameterName")) or tag
                 child = child.find("ParameterValue") or child
+            elif tag.startswith("MxD") and tag.endswith("Parameter"):  # Max for Live
+                name, limits = _val(child.find("Name")) or tag, child
+                child = child.find("Timeable") or child
             elif tag.endswith("DeviceChain"):
                 yield from walk(child, key, names)  # wrapper only; adds nothing to the key
                 continue
@@ -221,7 +237,7 @@ def _device_parameters(device, prefix, label):
             shown = step
             if tag.startswith("MacroControls."):
                 shown = macros.get(tag.rsplit(".", 1)[1], step)
-            found = _describe(child, f"{key}/{step}", " > ".join([*names, shown]))
+            found = _describe(child, f"{key}/{step}", " > ".join([*names, shown]), limits)
             if found:
                 yield found
             elif child.children:
@@ -360,8 +376,7 @@ def _native(value, unit, p, where):
     if p["type"] != "float" and value != int(value):
         raise ValueError(f"{where}: this parameter only takes whole numbers")
     low, high = p["min"], p["max"]
-    # Stored limits are 32-bit, so a value meant to be the limit can miss by a hair.
-    slack = 1e-5 * max(abs(low), abs(high), high - low)
+    slack = _slack(low, high)
     if not low - slack <= value <= high + slack:
         raise ValueError(
             f"{where}: {given} is outside this parameter's range ({low:g} to {high:g} native)"

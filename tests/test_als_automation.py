@@ -102,7 +102,11 @@ RACK = (
 )
 MAX = (
     '<MxDeviceAudioEffect><PatchRef><Value><FileRef><Name Value="Wobbler.amxd" /></FileRef>'
-    "</Value></PatchRef>" + param("On", 220, "true", kind="bool") + "</MxDeviceAudioEffect>"
+    "</Value></PatchRef>"
+    + param("On", 220, "true", kind="bool")
+    + '<MxDFloatParameter Id="0"><Name Value="Dry/Wet" /><MinValue Value="0" />'
+    + f'<MaxValue Value="100" />{param("Timeable", 221, 100)}</MxDFloatParameter>'
+    + "</MxDeviceAudioEffect>"
 )
 SET = (
     '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -324,6 +328,8 @@ def test_listing_offers_only_what_can_be_targeted(als):
     assert rows["send:0"]["label"] == "Send to A-Reverb"
     assert rows["device:0/On"]["label"] == "EQ <A> > B > On"
     assert rows["device:2/On"]["label"] == "Wobbler > On"
+    wet = rows["device:2/Dry/Wet"]  # its MIDI range is only a 0-1 placeholder
+    assert (wet["value"], wet["min"], wet["max"]) == (100, 0, 100) and "not_writable" not in wet
     assert rows["device:1/MacroControls.0"]["label"].endswith("Wash")
     assert "macro" in rows["device:1/chain:0/device:0/Ratio"]["not_writable"]
     assert len([k for k in rows if "PluginFloat" in k or "MainSequencer" in k]) == 0
