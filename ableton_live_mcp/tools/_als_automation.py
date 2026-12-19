@@ -22,6 +22,7 @@ import math
 import os
 import zlib
 from pathlib import Path
+from xml.etree import ElementPath
 from xml.parsers import expat
 
 from . import _als_xml
@@ -41,7 +42,8 @@ _EVENT_TAG = {"float": "FloatEvent", "bool": "BoolEvent", "enum": "EnumEvent"}
 class Node:
     """An XML element that knows where it sits in the source bytes.
 
-    Offers the small part of ElementTree's interface the offline readers use.
+    Offers the part of ElementTree's interface the offline readers use. Unlike an
+    ElementTree element it is always truthy, even without children.
     """
 
     __slots__ = ("tag", "attrib", "children", "start", "close")
@@ -57,13 +59,19 @@ class Node:
     def get(self, name, default=None):
         return self.attrib.get(name, default)
 
+    def iter(self, tag=None):
+        stack = [self]
+        while stack:
+            node = stack.pop()
+            if tag in (None, "*", node.tag):
+                yield node
+            stack.extend(reversed(node.children))
+
     def find(self, path):
-        if "//" in path or "." in path.split("/"):
-            raise NotImplementedError(path)
-        nodes = [self]
-        for part in path.split("/"):
-            nodes = [c for n in nodes for c in n.children if c.tag == part]
-        return nodes[0] if nodes else None
+        return ElementPath.find(self, path)
+
+    def findall(self, path):
+        return ElementPath.findall(self, path)
 
     def end(self, data):
         """Offset just past the element."""

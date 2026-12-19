@@ -100,11 +100,15 @@ RACK = (
     + f"<MixerDevice>{param('Volume', 213, 1, 0.0003162277571, 1.99526238)}</MixerDevice>"
     + "</AudioEffectBranch></Branches></AudioEffectGroupDevice>"
 )
+MAX = (
+    '<MxDeviceAudioEffect><PatchRef><Value><FileRef><Name Value="Wobbler.amxd" /></FileRef>'
+    "</Value></PatchRef>" + param("On", 220, "true", kind="bool") + "</MxDeviceAudioEffect>"
+)
 SET = (
     '<?xml version="1.0" encoding="UTF-8"?>\n'
     '<Ableton MajorVersion="5" MinorVersion="12.0_12402" Creator="Ableton Live 12.4.17">\n'
     "<LiveSet>\n\t<Tracks>"
-    + track("AudioTrack", "Drums é", 100, devices=PLUGIN + RACK)
+    + track("AudioTrack", "Drums é", 100, devices=PLUGIN + RACK + MAX)
     + track(
         "GroupTrack",
         "Pads",
@@ -318,6 +322,8 @@ def test_listing_offers_only_what_can_be_targeted(als):
     view = offline.inspect_als(str(als), view="automation", track_index=0)
     rows = {p["key"]: p for p in view["tracks"][0]["parameters"]}
     assert rows["send:0"]["label"] == "Send to A-Reverb"
+    assert rows["device:0/On"]["label"] == "EQ <A> > B > On"
+    assert rows["device:2/On"]["label"] == "Wobbler > On"
     assert rows["device:1/MacroControls.0"]["label"].endswith("Wash")
     assert "macro" in rows["device:1/chain:0/device:0/Ratio"]["not_writable"]
     assert len([k for k in rows if "PluginFloat" in k or "MainSequencer" in k]) == 0
