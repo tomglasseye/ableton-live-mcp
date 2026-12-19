@@ -53,6 +53,6 @@ GROUP_DESCRIPTIONS = {
     "generators": "generate_drums (pattern/groove/euclidean/grid), generate_chords (voiced/basic/genre), generate_bass (pattern/walking), generate_melody, transform_clip (transpose/invert/retrograde/augment/humanize), generate_process (phase/additive), setup_session",
     "audio": "record_section to WAV via Resampling without the Export dialog (auto-pauses/restores wrapping loops)",
     "analysis": "AI Ears local audio analysis: analyze_audio_file (BS.1770-4 LUFS, 4x true peak, 7-band spectrum, stereo image, start_seconds slicing), compare_audio_files (section-aligned A/B deltas), visualize_audio_file (inline spectrogram + waveform PNG), detect_key (session/track/clip/als), analyze_mix, session_diff, describe_capabilities",
-    "offline": "inspect_als (summary/tracks/details/midi/unfinished), als_diff, and inspect_adg (summary/analyze/edition), all with Live closed",
+    "offline": "inspect_als (summary/tracks/details/midi/automation/unfinished), als_diff, write_als_automation (Arrangement automation into a new copy of a saved set), and inspect_adg (summary/analyze/edition), all with Live closed",
     "recipes": "list_recipes and apply_recipe to scaffold a genre starter in one call",
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Arrangement automation (`write_als_automation`)**: Live's API cannot write it, so
+  this tool adds lanes to a new copy of a saved `.als` set. It creates or edits lanes
+  for volume, pan, sends, track on/off, and native, plugin and rack device parameters,
+  with many lanes per file. The source is never modified, existing files are never
+  overwritten, and only the bytes of the edited lanes differ in the copy.
+- **`inspect_als(view="automation")`**: lists Arrangement automation lanes with their
+  points and, for one track, every parameter that can be automated with its range.
+
 ## 2.0.1 — 2026-11-30
 
 ### Fixed

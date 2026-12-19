@@ -11,7 +11,7 @@
 **Website and installation guide: [abletonmcp.com](https://abletonmcp.com)**
 
 Control Ableton Live from an AI assistant. This is a Model Context Protocol (MCP)
-server that gives Claude, Cursor, Codex, or any MCP client 73 consolidated, typed
+server that gives Claude, Cursor, Codex, or any MCP client 74 consolidated, typed
 tools for building tracks, editing MIDI, loading instruments and effects, mixing,
 listening/measuring audio, and mastering inside a running Ableton Live set, plus
 offline tools that read and diff saved `.als`/`.adg` project files with Live closed.
@@ -161,7 +161,7 @@ restarting Live keeps the bridge's snapshot format matched to the server.
 
 ## Focusing the toolset
 
-The server registers 73 consolidated tools across 11 domain groups (all enabled by
+The server registers 74 consolidated tools across 11 domain groups (all enabled by
 default). Set `ABLETON_TOOLSETS` to load only the groups you need, for example
 `ABLETON_TOOLSETS=session,tracks,clips,devices,audio,analysis`. Groups (each may span several modules): `session`, `tracks`, `clips`, `devices`,
 `browser`, `arrangement`, `generators`, `audio`, `analysis`, `offline`, `recipes`.
@@ -195,6 +195,13 @@ Unset loads everything.
   a start/end/step grid. A grid includes its end only when the end is on the grid.
   These are Live's sampled values, not original control points; sample just after
   step boundaries when checking a transition. These are clip envelopes.
+- Live's API cannot write Arrangement automation, so `write_als_automation` writes it
+  into a new copy of a saved set: save in Live, write every lane in one call, then
+  open the copy. The source file is never modified and an existing file is never
+  overwritten. Points change only the time they cover unless `after="hold"`. Use
+  `inspect_als(view="automation", track_index=...)` for parameter keys, ranges and
+  existing lanes. Frozen tracks, macro-mapped parameters, tempo, and edits that start
+  or end inside a curved segment are refused.
 - `write_clip_notation(replace=true)` and `edit_notes(replace=true)` replace the
   clip's notes. Default `edit_notes` adds or removes a subset without touching the
   rest. Shifted clips with automation require a distinct `dest_clip_index` for motif
@@ -297,7 +304,7 @@ saved `.als` projects.
 
 ### How is this different from other Ableton MCP servers?
 
-This server exposes 73 specific, validated tools rather than an arbitrary-code
+This server exposes 74 specific, validated tools rather than an arbitrary-code
 execution tool. It includes destructive/read-only hints, workflow prompts, built-in
 music generators, AI Ears audio analysis/spectrograms, mixing tools, and offline
 `.als`/`.adg` inspection. The Remote Script and MCP package are versioned and tested

@@ -14,7 +14,7 @@ def test_core_tools_publish_callable_parameter_schemas():
     from ableton_live_mcp.app import mcp
 
     tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
-    assert len(tools) == 73
+    assert len(tools) == 74
     contracts = {
         "transport": {"action": "string"},
         "set_track_settings": {},

@@ -80,6 +80,8 @@ Key capabilities & typical workflow:
      from get_rack_info) and set them with set_device_parameter (single parameter
      or batch `values={...}` patch, using display units like "250 Hz", "-3 dB" or
      native values); use write_automation / read_automation for clip envelopes.
+     Arrangement automation needs a saved set: write_als_automation adds lanes to
+     a new copy, which the user then opens.
   6. Control transport with transport(action='play'|'stop'|'seek'|...) and global
      settings (tempo, meter, loop, scale, metronome, record) in one call via
      set_session_settings.

@@ -5,11 +5,14 @@ versions and is not officially documented, so parsing is best-effort and
 tolerant: missing fields become ``None`` rather than raising.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from mcp.types import ToolAnnotations
+from pydantic import Field
+from typing_extensions import NotRequired, TypedDict  # the typing versions need 3.12
 
 from ..app import mcp
+from . import _als_automation
 from ._als_parse import _load
 from ._util import keyed_by_name as _keyed_by_name
 
@@ -30,9 +33,10 @@ def _track_brief(t):
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def inspect_als(
     path: str,
-    view: Literal["summary", "tracks", "details", "midi", "unfinished"] = "summary",
+    view: Literal["summary", "tracks", "details", "midi", "automation", "unfinished"] = "summary",
     track_index: int | None = None,
     refresh: bool = False,
+    query: str | None = None,
 ) -> dict:
     """Inspect a saved .als project file WITHOUT Ableton Live running.
 
@@ -40,7 +44,15 @@ def inspect_als(
     - view='tracks': track briefs with clip metadata (optional `track_index` filters to one track).
     - view='details': locators plus track volume, pan, and automation lane count (optional `track_index`).
     - view='midi' (requires `track_index`): extract MIDI note dicts for one track (<=32,000 notes).
+    - view='automation': Arrangement automation lanes and their points. With `track_index`
+      (-1 = main track) also every other parameter that write_als_automation can target,
+      with its key, current value and range; narrow that list with `query`.
     - view='unfinished': heuristic observations (unrecognized master dynamics, empty tracks/clips, muted)."""
+    if query is not None and view != "automation":
+        raise ValueError("`query` only applies to view='automation'")
+    if view == "automation":
+        return _als_automation.read_automation(path, track_index, query)
+
     need_notes = view == "midi"
     data, err = _load(path, include_notes=need_notes, refresh=refresh)
     if err:
@@ -243,3 +255,82 @@ def als_diff(path_a: str, path_b: str) -> dict:
     if a.get("locators") != b.get("locators"):
         changes["locators"] = {"from": a.get("locators"), "to": b.get("locators")}
     return {"a": path_a, "b": path_b, "changes": changes}
+
+
+class AutomationLane(TypedDict):
+    """One parameter's new points."""
+
+    __pydantic_config__ = {"extra": "forbid"}
+
+    track_index: Annotated[
+        int, Field(ge=-1, description="Track index from inspect_als; -1 is the main track.")
+    ]
+    parameter: Annotated[
+        str,
+        Field(
+            description="Key from inspect_als(view='automation'), e.g. 'volume', 'pan', "
+            "'send:0', 'device:1/Threshold'."
+        ),
+    ]
+    points: Annotated[
+        list[dict[str, float]],
+        Field(
+            min_length=1,
+            max_length=4096,
+            description="Ordered {time, value} points, time in beats from the song start. "
+            "Continuous values ramp in straight lines; two points at one time jump.",
+        ),
+    ]
+    unit: NotRequired[
+        Annotated[
+            Literal["native", "db", "log2"],
+            Field(
+                description="How values are given: 'native' (default, as inspect_als reports), "
+                "'db' (volume and sends, -70 for silence), or 'log2' (the value is stored as its "
+                "base-2 log, e.g. Hz for FabFilter frequencies)."
+            ),
+        ]
+    ]
+    after: NotRequired[
+        Annotated[
+            Literal["restore", "hold"],
+            Field(
+                description="After the last point: 'restore' (default) returns to what the "
+                "parameter did before this edit; 'hold' keeps the last value until the next "
+                "existing point. On/off and choice parameters always hold."
+            ),
+        ]
+    ]
+    expected_track_name: NotRequired[
+        Annotated[str, Field(description="Refuse the edit unless the track has this name.")]
+    ]
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+)
+def write_als_automation(
+    path: str,
+    output_path: str,
+    lanes: Annotated[list[AutomationLane], Field(min_length=1, max_length=256)],
+) -> dict:
+    """Write Arrangement automation into a NEW copy of a saved .als set.
+
+    Live's API cannot write Arrangement automation, so this works on the saved file.
+    Ask the user to save in Live first: unsaved changes are not in the copy. The
+    source is never modified and an existing output_path is refused. Afterwards the
+    user must open the copy in Live and carry on from there.
+
+    Put every lane for the job in one call to get one new file. Lanes are created
+    when missing. Points replace only the time from the first point to the last;
+    the lane behaves as before outside it unless after='hold'. Covers volume, pan,
+    sends, track on/off, and native, plugin and rack devices. Find parameter keys
+    and ranges with inspect_als(view='automation', track_index=...).
+
+    Every lane is checked before anything is written; one bad lane means no file.
+    Refused: frozen tracks, parameters mapped to a rack macro, tempo, and edits that
+    start or end inside a curved segment. Plugin parameters must be exposed in Live
+    with Configure first. output_path may be a bare file name, which lands beside
+    the source so samples still resolve. Checked on sets from Live 11.0 to 12.4.
+    """
+    return _als_automation.write_automation(path, output_path, lanes)
